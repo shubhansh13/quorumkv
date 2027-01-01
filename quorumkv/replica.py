@@ -61,6 +61,18 @@ class Replica:
         self._advance()
 
     def request(self, req: dict) -> None:
+        self.request_batch([req])
+
+    def request_batch(self, reqs: list[dict]) -> None:
+        """Handle requests that arrived together, with one write to the log."""
+        commands: list[dict] = []
+        for req in reqs:
+            self._request(req, commands)
+        if commands:
+            self.raft.propose_batch(commands)
+        self._advance()
+
+    def _request(self, req: dict, commands: list[dict]) -> None:
         rid, op = req["id"], req.get("op")
         if op in WRITE_OPS:
             client, seq = req.get("client"), req.get("seq")
@@ -76,9 +88,10 @@ class Replica:
                 waiting.append(rid)  # already in the log, just wait for it
                 return
             cmd = {k: req[k] for k in ("op", "key", "value", "expect", "client", "seq") if k in req}
-            if self.raft.propose(cmd) is None:
+            if not self.is_leader:
                 self._not_leader(rid)
                 return
+            commands.append(cmd)
             self._writes[(client, seq)] = [rid]
         elif op == "get":
             if not self.raft.read_index(rid):
@@ -87,8 +100,6 @@ class Replica:
             self._reads[rid] = req["key"]
         else:
             self._answer(rid, {"ok": False, "error": f"unknown op {op!r}"})
-            return
-        self._advance()
 
     def take_messages(self) -> list[Message]:
         return self.raft.take_messages()

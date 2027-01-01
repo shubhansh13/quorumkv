@@ -69,6 +69,7 @@ class Server:
             heartbeat_ticks=heartbeat_ticks,
         )
         self._waiting: dict[int, asyncio.Future] = {}
+        self._inbox: list[dict] = []  # requests to hand over together (group commit)
         self._rids = itertools.count(1)
         self._peers: dict[str, asyncio.StreamWriter | None] = {p: None for p in cluster if p != id}
         self._connecting: set[str] = set()
@@ -152,14 +153,20 @@ class Server:
         self._waiting[rid] = fut
         body = {k: v for k, v in req.items() if k != "type"}
         body["id"] = rid
-        self.replica.request(body)
-        self._flush()
+        if not self._inbox:
+            asyncio.get_running_loop().call_soon(self._drain_inbox)
+        self._inbox.append(body)
         try:
             return await asyncio.wait_for(fut, self.request_timeout)
         except asyncio.TimeoutError:
             return {"ok": False, "error": "timeout", "leader": self.replica.raft.leader}
         finally:
             self._waiting.pop(rid, None)
+
+    def _drain_inbox(self) -> None:
+        batch, self._inbox = self._inbox, []
+        self.replica.request_batch(batch)
+        self._flush()
 
     # --- outgoing -------------------------------------------------------
 

@@ -93,6 +93,26 @@ def test_torn_write_at_the_end_is_dropped(tmp_path):
     assert [e.data for e in FileStorage(d).entries(1, 2)] == ["a", "b2"]
 
 
+def test_a_crash_at_any_byte_keeps_every_complete_record(tmp_path):
+    """Cut the log file at every possible length. What loads must always be a
+    clean prefix of what was written, never garbage and never a gap."""
+    d = tmp_path / "n"
+    st = FileStorage(str(d))
+    sizes = [0]
+    for i in range(1, 6):
+        st.append(i, [Entry(i, {"op": "put", "key": "k", "value": "é" * i})])
+        sizes.append(os.path.getsize(d / "log.bin"))
+    st.close()
+    raw = (d / "log.bin").read_bytes()
+    for cut in range(len(raw) + 1):
+        (d / "log.bin").write_bytes(raw[:cut])
+        again = FileStorage(str(d))
+        complete = sum(1 for s in sizes[1:] if s <= cut)
+        assert again.last_index() == complete
+        assert [e.term for e in again.entries(1, complete)] == list(range(1, complete + 1))
+        again.close()
+
+
 def test_corrupt_record_is_dropped(tmp_path):
     d = str(tmp_path / "n")
     st = FileStorage(d)

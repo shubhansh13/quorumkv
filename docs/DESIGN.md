@@ -59,6 +59,7 @@ So the hard part is only to agree on the order of one log, and that's what Raft
 | Figure 8 rule | An entry from an old term can sit on a majority and still be overwritten later. A leader only counts replicas for entries of its own term, and appends an empty entry when elected so that happens right away. | `Raft._maybe_commit`, `_become_leader` |
 | Fast backtracking | A follower with a long wrong tail would need one round trip per entry. It now reports the conflicting term and where it starts, so the leader skips a whole term at once. | `_handle_append`, `_handle_append_resp` |
 | ReadIndex | Reading the leader's local copy is wrong if it was deposed without knowing it. Writing every read to the log is correct but slow. ReadIndex notes the commit index, confirms leadership with one heartbeat round, then reads locally. | `Raft.read_index` |
+| Pipelining and group commit | One fsync per write and one round trip at a time limit throughput. Commands that arrive together are written together, and entries are sent without waiting for earlier ones. If one is lost, the follower rejects the next and the leader goes back. | `Raft.propose_batch`, `_send_append`, `Server._drain_inbox` |
 | Snapshots | The log would grow forever. The state machine is snapshotted and the log before it dropped. A follower too far behind gets the snapshot instead of entries. | `Raft.compact`, `_handle_snapshot` |
 | Client sessions | A client that timed out retries, but the first attempt may have been committed, and a `cas` applied twice gives a wrong answer. Each client numbers its requests. The store remembers the last one per client and answers a repeat from memory. | `KVStore.apply` |
 
@@ -72,9 +73,9 @@ uses, and it pays off three times here:
 1. **Tests are exact.** A unit test builds any situation message by message.
 2. **The simulator** (`sim.py`) replays any mix of delays, losses, duplicates,
    partitions and crashes from a seed. A failure can be replayed exactly.
-3. **The browser demo** runs the same files in Pyodide (CPython on
-   WebAssembly). There's no second implementation for the demo that could
-   differ from the tested one.
+3. **The web page** has no second implementation that could differ from the
+   tested one. Its guided runs are recordings of this code (`scripts/record.py`),
+   and its live mode runs the same files in Pyodide (CPython on WebAssembly).
 
 The network server (`server.py`) is a thin asyncio shell around the same
 `Replica` class the simulator uses.
@@ -107,26 +108,40 @@ depends on them.
 4. **Chaos tests** (`tests/test_chaos.py`): 5 nodes, 5 clients, lost,
    duplicated and reordered messages, partitions, and crashes (leader
    included), for many seeds. Each run must be linearizable, then recover: a
-   leader again and every client answered. 500 seeds run in under a minute.
-5. **A test that the tests work**: with reads that skip ReadIndex, the
-   checker must report stale reads, and it does.
+   leader again and every client answered. 500 seeds run in about a minute.
+5. **Tests that the tests work** (`mutants.py`): one version answers reads
+   without confirming leadership, another forgets which writes it applied. The
+   checker must catch both, and it does. `explain()` then cuts the history down
+   to the few operations that prove the error.
 6. **A real cluster test** (`tests/test_server.py`): three TCP servers, the
    leader is stopped mid-run, and the client carries on.
 
 ## Numbers
 
-`python -m quorumkv demo` on a laptop-class machine: about 900 writes a second
-from one client, each fsync'ed on two of three nodes. The leader is killed with
-SIGKILL and a new one is elected in about half a second. There's no batching
-or pipelining across requests, which is the first thing to add for throughput.
+`python -m quorumkv bench`: three nodes as separate processes on one 2-core
+Linux cloud container, each write fsync'ed by a majority before it's answered.
+Mean of two 4-second runs, before and after adding pipelining and group commit:
+
+| Clients | Writes/s before | Writes/s after | Median latency before | after |
+|---:|---:|---:|---:|---:|
+| 1 | 863 | 965 | 1.1 ms | 1.0 ms |
+| 8 | 738 | 3,516 | 9.9 ms | 2.1 ms |
+| 32 | 642 | 6,816 | 39 ms | 4.1 ms |
+| 128 | 319 | 9,436 | 335 ms | 10.9 ms |
+
+The old version got slower with more clients, for two reasons. Every write had
+its own fsync, and every new write made the leader resend all entries that
+weren't acknowledged yet. Now commands that arrive together share one fsync,
+and each entry is normally sent once. All nodes share one machine here, so a
+real network would add its round trip to the latency.
 
 ## Deliberately left out
 
 * **Membership changes** (adding or removing servers while running). It needs
   joint consensus or single-server changes (thesis §4). The cluster is fixed
   at start.
-* **Leadership transfer**, **leases for reads** (faster than ReadIndex, but they
-  depend on bounded clock drift), **pipelined AppendEntries**.
+* **Leadership transfer** and **leases for reads** (faster than ReadIndex, but
+  they depend on bounded clock drift).
 * **Authentication and TLS** between nodes. This is a learning and
   demonstration project, not a production database.
 

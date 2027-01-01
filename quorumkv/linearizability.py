@@ -34,7 +34,7 @@ never took effect".
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterable
 
 INF = float("inf")
@@ -170,3 +170,48 @@ def _freeze(v: Any) -> Any:
     if isinstance(v, list):
         return tuple(_freeze(x) for x in v)
     return v
+
+
+def explain(ops: Iterable[Any]) -> list[Any] | None:
+    """A small set of operations that already can't be explained, or ``None``
+    if the history is linearizable.
+
+    Two steps, both of which can't turn a correct history into a wrong one:
+
+    1. Cut the history at the earliest moment it's already broken. Operations
+       that hadn't been answered by then count as unanswered.
+    2. Drop reads (and compare-and-swaps that changed nothing) one at a time
+       as long as what's left is still impossible. Writes always stay:
+       without them a correct read could look wrong.
+    """
+    ops = list(ops)
+    bad = check_history(ops)
+    if bad.ok:
+        return None
+    key_ops = [o for o in ops if o.key == bad.key]
+
+    def until(t: float) -> list[Any]:
+        return [
+            o if o.end is not None and o.end <= t else replace(o, end=None, result=None)
+            for o in key_ops
+            if o.start <= t
+        ]
+
+    # once a prefix is broken every longer one is too, so search by halves
+    ends = sorted({o.end for o in key_ops if o.end is not None})
+    lo, hi = 0, len(ends) - 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if check_single(until(ends[mid])):
+            lo = mid + 1
+        else:
+            hi = mid
+    small = [o for o in until(ends[lo]) if o.end is not None or o.op != "get"]
+
+    for o in list(small):
+        reads_only = o.op == "get" or (o.op == "cas" and (o.result or {}).get("swapped") is False)
+        if reads_only:
+            without = [x for x in small if x is not o]
+            if not check_single(without):
+                small = without
+    return sorted(small, key=lambda o: o.start)

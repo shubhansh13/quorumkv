@@ -6,6 +6,7 @@
     python -m quorumkv cas  --cluster ... counter 1 2
     python -m quorumkv status --cluster ...
     python -m quorumkv demo            # starts 3 nodes, kills the leader, shows nothing is lost
+    python -m quorumkv bench           # write throughput of 3 local nodes
     python -m quorumkv simulate --seeds 50
 """
 
@@ -171,6 +172,42 @@ def cmd_demo(a) -> None:
         shutil.rmtree(data, ignore_errors=True)
 
 
+def cmd_bench(a) -> None:
+    from .bench import measure
+
+    spec = ",".join(f"n{i}=127.0.0.1:{7110 + i}" for i in (1, 2, 3))
+    addrs = _addrs(spec)
+    data = tempfile.mkdtemp(prefix="quorumkv-bench-")
+    procs = [
+        subprocess.Popen([sys.executable, "-m", "quorumkv", "serve", "--id", f"n{i}", "--cluster", spec, "--data", data],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for i in (1, 2, 3)
+    ]
+    try:
+        leader = None
+        for _ in range(200):
+            time.sleep(0.05)
+            for addr in addrs:
+                try:
+                    if status(addr)["role"] == "leader":
+                        leader = addr
+                except OSError:
+                    pass
+            if leader:
+                break
+        if leader is None:
+            raise SystemExit("no leader elected")
+        print("clients  writes/s   p50 ms   p99 ms")
+        for n in (1, 8, 32, 128):
+            r = asyncio.run(measure(leader, n, a.seconds))
+            print(f"{r['clients']:>7} {r['writes_per_s']:>9.0f} {r['p50_ms']:>8.1f} {r['p99_ms']:>8.1f}")
+    finally:
+        for p in procs:
+            p.kill()
+            p.wait()
+        shutil.rmtree(data, ignore_errors=True)
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="quorumkv", description="A replicated key-value store on Raft.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -196,6 +233,10 @@ def main(argv: list[str] | None = None) -> None:
 
     d = sub.add_parser("demo", help="3 local nodes, kill the leader, check nothing is lost")
     d.set_defaults(func=cmd_demo)
+
+    b = sub.add_parser("bench", help="write throughput of 3 local nodes")
+    b.add_argument("--seconds", type=float, default=4)
+    b.set_defaults(func=cmd_bench)
 
     sm = sub.add_parser("simulate", help="chaos simulation + linearizability check")
     sm.add_argument("--seeds", type=int, default=20)

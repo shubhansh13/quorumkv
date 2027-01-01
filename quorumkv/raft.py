@@ -26,6 +26,9 @@ it has the extensions a production system needs:
   conflicts and where it starts, so the leader skips a whole term per round
   trip instead of one entry.
 * **ReadIndex** (thesis §6.4): linearizable reads without writing to the log.
+* **Pipelining and group commit** (thesis §10.2): entries are sent without
+  waiting for earlier ones to be acknowledged, and commands that arrive
+  together are written to disk together.
 * **Snapshots** (paper §7): the log is compacted, and a follower that is too
   far behind gets the snapshot instead of the entries.
 """
@@ -200,15 +203,24 @@ class Raft:
         still be lost if this leader is replaced before it commits, which the
         caller notices because a different entry gets applied at that index.
         """
+        first = self.propose_batch([data])
+        return first
+
+    def propose_batch(self, batch: list[Any]) -> int | None:
+        """Append several commands with one storage write ("group commit").
+
+        An fsync costs about the same for one entry as for fifty, so a server
+        with many clients waiting writes their commands together. Returns the
+        index of the first one; the rest follow it.
+        """
         if self.role != LEADER:
             return None
-        index = self.last_index() + 1
-        self.storage.append(index, [Entry(self.term, data)])
-        self._match[self.id] = index
+        first = self.last_index() + 1
+        self.storage.append(first, [Entry(self.term, data) for data in batch])
         self._maybe_commit()
         for p in self.peers:
             self._send_append(p)
-        return index
+        return first
 
     def read_index(self, ctx: Any) -> bool:
         """Start a linearizable read (Raft thesis §6.4, "ReadIndex").
@@ -431,6 +443,10 @@ class Raft:
                 round=self._round,
             )
         )
+        # Pipelining: assume this arrives and send what follows next time,
+        # without waiting for the answer. If it was lost, the follower rejects
+        # the next message (it's missing the entry before it) and we go back.
+        self._next[p] = last + 1
 
     def _handle_append_resp(self, m: Message) -> None:
         if self.role != LEADER:

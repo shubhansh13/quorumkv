@@ -17,6 +17,7 @@ import random
 import pytest
 
 from quorumkv.linearizability import check_history
+from quorumkv.mutants import MUTANTS
 from quorumkv.sim import Simulation
 
 SEEDS = int(os.environ.get("CHAOS_SEEDS", "20"))
@@ -61,28 +62,14 @@ def test_three_nodes_with_a_lossy_network(seed):
     assert check_history(sim.finish_history()).ok
 
 
-def test_the_checker_catches_a_broken_store():
-    """Make reads skip ReadIndex and answer from any node's local copy: a
-    stale read should then turn up, and the checker must notice it."""
-    from quorumkv import replica
-
-    original = replica.Replica.request
-
-    def stale_reads(self, req):
-        if req.get("op") == "get":
-            self._answer(req["id"], {"ok": True, "value": self.kv.get(req["key"])})
-            return
-        original(self, req)
-
-    replica.Replica.request = stale_reads
-    try:
-        caught = 0
-        for seed in range(8):
-            sim = run(seed, steps=2500, drop=0.05)
-            caught += not check_history(sim.finish_history()).ok
-        assert caught > 0
-    finally:
-        replica.Replica.request = original
+@pytest.mark.parametrize("name", sorted(MUTANTS))
+def test_the_checker_catches_broken_replicas(name):
+    """Remove one protection at a time: the checker must notice."""
+    caught = 0
+    for seed in range(12):
+        sim = run(seed, steps=2500, drop=0.05, replica_class=MUTANTS[name])
+        caught += not check_history(sim.finish_history()).ok
+    assert caught > 0
 
 
 def test_same_seed_same_run():

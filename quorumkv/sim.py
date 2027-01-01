@@ -83,7 +83,9 @@ class Simulation:
         heartbeat_ticks: int = 4,
         snapshot_every: int = 50,
         request_timeout: int = 60,
+        replica_class: type[Replica] = Replica,
     ) -> None:
+        self.replica_class = replica_class  # mutants.py plugs in broken ones
         self.rng = random.Random(seed)
         self.ids = [f"n{i + 1}" for i in range(nodes)]
         self.latency = latency
@@ -119,7 +121,7 @@ class Simulation:
     # ------------------------------------------------------------------
 
     def _boot(self, i: str) -> Replica:
-        return Replica(
+        return self.replica_class(
             i,
             self.ids,
             self.storages[i],
@@ -155,8 +157,9 @@ class Simulation:
         self._log("partition " + " | ".join(",".join(sorted(m)) for m in groups))
 
     def heal(self) -> None:
+        if any(self.group.values()):
+            self._log("network healed")
         self.group = {i: 0 for i in self.ids}
-        self._log("network healed")
 
     def leader(self) -> str | None:
         """The leader with the highest term, if any node thinks it's leader."""
@@ -195,8 +198,10 @@ class Simulation:
     # clients
     # ------------------------------------------------------------------
 
-    def submit(self, client_id: str, op: str, key: str, value: Any = None, expect: Any = None) -> bool:
-        """Start an operation for a client. False if it's still busy."""
+    def submit(self, client_id: str, op: str, key: str, value: Any = None, expect: Any = None,
+               target: str | None = None) -> bool:
+        """Start an operation for a client, sent to ``target`` or to a random
+        node. False if the client is still busy."""
         c = self.clients.setdefault(client_id, Client(client_id))
         if c.op is not None:
             return False
@@ -210,7 +215,7 @@ class Simulation:
         if op != "get":
             req.update(client=client_id, seq=c.seq)
         c.request = req
-        c.target = self.rng.choice(self.ids)
+        c.target = target or self.rng.choice(self.ids)
         self._client_send(c)
         return True
 

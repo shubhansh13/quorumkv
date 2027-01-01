@@ -5,14 +5,17 @@ Python with no dependencies. Five servers keep identical copies of the data and
 keep answering correctly while servers crash and the network drops, delays
 and splits messages.
 
-**[Try it in your browser](https://shubhansh13.github.io/quorumkv/)**: the real
-implementation runs there through WebAssembly. Crash servers, cut the network,
-then check that every answer any client got was correct.
+**[See it run](https://shubhansh13.github.io/quorumkv/)**: short guided runs show
+a leader crash, a network split, and a real consistency bug being caught. Then
+crash servers and split the network yourself; the page runs this Python code
+through WebAssembly.
 
 ## What's in it
 
 * **Raft**: leader election, log replication and commitment, plus pre-vote,
-  check quorum, fast log backtracking, ReadIndex reads and snapshots.
+  check quorum, pipelining, group commit, fast log backtracking, ReadIndex reads
+  and snapshots. About 9,400 durable writes a second with 128 clients
+  ([how it was measured](docs/DESIGN.md#numbers)).
 * **A key-value store** with `put`, `get`, `delete` and compare-and-swap, with
   client sessions so a retried write never applies twice.
 * **Crash-safe storage**: fsync before every answer, atomic file replacement,
@@ -21,7 +24,9 @@ then check that every answer any client got was correct.
   reordering, network partitions and crashes from a seed, and checks Raft's
   safety properties on every step.
 * **A linearizability checker** (Wing and Gong with Lowe's memoization, as in
-  Jepsen's Knossos) that verifies every client history.
+  Jepsen's Knossos) that verifies every client history, and shows the few
+  operations that prove a violation. Two deliberately broken versions are in the
+  tests to make sure it notices.
 * **A real TCP server and client**, and a browser playground in React and
   TypeScript.
 
@@ -59,9 +64,10 @@ python -m quorumkv cas    --cluster $CLUSTER counter null 1
 python -m quorumkv status --cluster $CLUSTER
 ```
 
-Chaos runs with a linearizability check:
+Chaos runs with a linearizability check, and the benchmark:
 
 ```bash
+python -m quorumkv bench
 python -m quorumkv simulate --seeds 50
 ```
 
@@ -69,7 +75,7 @@ python -m quorumkv simulate --seeds 50
 
 ```bash
 pip install pytest
-pytest                         # 62 tests, a few seconds
+pytest                         # 72 tests, a few seconds
 CHAOS_SEEDS=500 pytest tests/test_chaos.py
 ```
 
@@ -91,6 +97,8 @@ quorumkv/kv.py                the key-value state machine and client sessions
 quorumkv/replica.py           one server: Raft + store + waiting requests
 quorumkv/sim.py               deterministic cluster simulator with fault injection
 quorumkv/linearizability.py   history checker
+quorumkv/mutants.py           versions broken on purpose, for the checker to catch
+quorumkv/scenarios.py         the guided runs on the web page
 quorumkv/server.py, client.py the networked version
 web/                          the browser playground
 ```
