@@ -1,0 +1,24 @@
+{
+  "name": "quorumkv-playground",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "copy-py": "node scripts/copy-py.mjs",
+    "dev": "npm run copy-py && vite",
+    "build": "npm run copy-py && tsc -b && vite build",
+    "check-pyodide": "npm run copy-py && node scripts/check-pyodide.mjs"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "pyodide": "0.29.5",
+    "typescript": "~5.9.0",
+    "vite": "^7.1.0"
+  }
+}
