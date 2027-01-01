@@ -105,4 +105,4 @@ web/                          the browser playground
 
 ## License
 
-MIT. Written with the help of Claude (an AI assistant).
+MIT

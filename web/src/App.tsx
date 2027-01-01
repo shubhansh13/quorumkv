@@ -194,7 +194,7 @@ export default function App() {
       </section>
 
       <footer>
-        Built by <a href="https://github.com/shubhansh13">Shubhansh</a> with help from Claude. Raft is by Diego Ongaro and
+        Built by <a href="https://github.com/shubhansh13">Shubhansh</a>. Raft is by Diego Ongaro and
         John Ousterhout (2014).
       </footer>
     </div>
